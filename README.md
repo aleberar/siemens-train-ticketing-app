@@ -107,6 +107,16 @@ Route search:
 
 ```text
 GET /api/routes/search?from={stationName}&to={stationName}
+GET /api/routes/recommend?from={stationName}&to={stationName}&priority={priority}
+```
+
+Supported recommendation priorities:
+
+```text
+FASTEST
+FEWEST_CHANGES
+EARLIEST_ARRIVAL
+MOST_RELIABLE
 ```
 
 Admin stations:
@@ -285,6 +295,184 @@ Response:
   ]
 }
 ```
+
+## Problem 2 Optional - Smart Route Recommendation Engine
+
+### Problem Definition
+
+The mandatory route search can return multiple valid journeys between two stations. Some passengers may prefer the fastest option, while others may prefer fewer train changes, earlier arrival, or a journey that avoids delayed trains.
+
+The Smart Route Recommendation Engine extends the mandatory train ticketing application by selecting one recommended journey from all valid search results based on a customer-selected priority.
+
+### Why This Solution Is Useful
+
+This feature makes the route search more practical for customers because it does not only list available journeys; it also helps choose the best option for a specific preference. It also demonstrates programmatic decision-making and scoring, which is useful in real booking systems where there are often multiple valid travel options.
+
+### How The Algorithm Works
+
+The recommendation endpoint reuses the existing `JourneySearchService`:
+
+1. Find all valid journeys between the departure and arrival stations.
+2. Compare the returned journeys using the selected priority.
+3. Apply simple tie-breakers to keep results deterministic.
+4. Return the recommended journey, the selected priority, a short explanation, and the number of compared alternatives.
+
+The implementation is intentionally interview-friendly. It keeps the recommendation logic separate in `RouteRecommendationService` and does not change the existing `/api/routes/search` behavior.
+
+### Supported Priorities
+
+```text
+FASTEST
+```
+
+Selects the journey with the lowest total travel duration.
+
+```text
+FEWEST_CHANGES
+```
+
+Selects the journey with the lowest number of train changes.
+
+```text
+EARLIEST_ARRIVAL
+```
+
+Selects the journey that arrives at the destination earliest.
+
+```text
+MOST_RELIABLE
+```
+
+Selects the journey with fewer delayed trains and lower total delay minutes.
+
+### Endpoint
+
+```http
+GET /api/routes/recommend?from={stationName}&to={stationName}&priority={priority}
+```
+
+### Example: FASTEST
+
+Request:
+
+```http
+GET /api/routes/recommend?from=Bucharest&to=Constanta&priority=FASTEST
+```
+
+Response:
+
+```json
+{
+  "selectedPriority": "FASTEST",
+  "recommendedJourney": {
+    "departureStation": "Bucharest",
+    "arrivalStation": "Constanta",
+    "departureTime": "15:30:00",
+    "arrivalTime": "17:50:00",
+    "totalDuration": "2h 20m",
+    "changeovers": 0,
+    "changeoverStations": [],
+    "legs": [
+      {
+        "trainId": 5,
+        "trainNumber": "R401",
+        "departureStation": "Bucharest",
+        "arrivalStation": "Constanta",
+        "departureTime": "15:30:00",
+        "arrivalTime": "17:50:00"
+      }
+    ]
+  },
+  "explanation": "Selected because it has the shortest total travel duration: 2h 20m.",
+  "comparedAlternativesCount": 3
+}
+```
+
+### Example: FEWEST_CHANGES
+
+Request:
+
+```http
+GET /api/routes/recommend?from=Ploiesti&to=Constanta&priority=FEWEST_CHANGES
+```
+
+Response:
+
+```json
+{
+  "selectedPriority": "FEWEST_CHANGES",
+  "recommendedJourney": {
+    "departureStation": "Ploiesti",
+    "arrivalStation": "Constanta",
+    "departureTime": "08:50:00",
+    "arrivalTime": "17:50:00",
+    "totalDuration": "9h 0m",
+    "changeovers": 1,
+    "changeoverStations": [
+      "Brasov"
+    ],
+    "legs": [
+      {
+        "trainId": 1,
+        "trainNumber": "IR101",
+        "departureStation": "Ploiesti",
+        "arrivalStation": "Brasov",
+        "departureTime": "08:50:00",
+        "arrivalTime": "11:00:00"
+      },
+      {
+        "trainId": 5,
+        "trainNumber": "R401",
+        "departureStation": "Brasov",
+        "arrivalStation": "Constanta",
+        "departureTime": "12:20:00",
+        "arrivalTime": "17:50:00"
+      }
+    ]
+  },
+  "explanation": "Selected because it has the fewest train changes: 1.",
+  "comparedAlternativesCount": 1
+}
+```
+
+### Example: MOST_RELIABLE
+
+Request:
+
+```http
+GET /api/routes/recommend?from=Bucharest&to=Constanta&priority=MOST_RELIABLE
+```
+
+Response:
+
+```json
+{
+  "selectedPriority": "MOST_RELIABLE",
+  "recommendedJourney": {
+    "departureStation": "Bucharest",
+    "arrivalStation": "Constanta",
+    "departureTime": "15:30:00",
+    "arrivalTime": "17:50:00",
+    "totalDuration": "2h 20m",
+    "changeovers": 0,
+    "changeoverStations": [],
+    "legs": [
+      {
+        "trainId": 5,
+        "trainNumber": "R401",
+        "departureStation": "Bucharest",
+        "arrivalStation": "Constanta",
+        "departureTime": "15:30:00",
+        "arrivalTime": "17:50:00"
+      }
+    ]
+  },
+  "explanation": "Selected because it has 0 delayed train(s) and 0 total delay minute(s).",
+  "comparedAlternativesCount": 3
+}
+```
+
+If no route exists, this endpoint returns the same clear error style as the normal route search endpoint.
 
 ## Example 5: Admin Adding and Modifying Trains
 

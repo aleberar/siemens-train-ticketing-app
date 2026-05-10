@@ -2,12 +2,16 @@ package com.group11.ticketing_app;
 
 import com.group11.ticketing_app.dto.BookingRequest;
 import com.group11.ticketing_app.dto.JourneyResponse;
+import com.group11.ticketing_app.dto.RecommendationPriority;
+import com.group11.ticketing_app.dto.RouteRecommendationResponse;
 import com.group11.ticketing_app.dto.TrainRequest;
 import com.group11.ticketing_app.exception.BadRequestException;
 import com.group11.ticketing_app.exception.NoRouteFoundException;
 import com.group11.ticketing_app.exception.OverbookingException;
 import com.group11.ticketing_app.service.BookingService;
+import com.group11.ticketing_app.service.DelayService;
 import com.group11.ticketing_app.service.JourneySearchService;
+import com.group11.ticketing_app.service.RouteRecommendationService;
 import com.group11.ticketing_app.service.TrainService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,17 +29,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TicketingBusinessRulesTests {
 
     private final BookingService bookingService;
+    private final DelayService delayService;
     private final JourneySearchService journeySearchService;
+    private final RouteRecommendationService routeRecommendationService;
     private final TrainService trainService;
 
     @Autowired
     TicketingBusinessRulesTests(
             BookingService bookingService,
+            DelayService delayService,
             JourneySearchService journeySearchService,
+            RouteRecommendationService routeRecommendationService,
             TrainService trainService
     ) {
         this.bookingService = bookingService;
+        this.delayService = delayService;
         this.journeySearchService = journeySearchService;
+        this.routeRecommendationService = routeRecommendationService;
         this.trainService = trainService;
     }
 
@@ -95,5 +105,72 @@ class TicketingBusinessRulesTests {
         assertThatThrownBy(() -> journeySearchService.searchByStationName("Bucharest", "Bucharest"))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("must be different");
+    }
+
+    @Test
+    void recommendsFastestJourney() {
+        RouteRecommendationResponse recommendation = routeRecommendationService.recommend(
+                "Bucharest",
+                "Constanta",
+                RecommendationPriority.FASTEST
+        );
+
+        assertThat(recommendation.selectedPriority()).isEqualTo(RecommendationPriority.FASTEST);
+        assertThat(recommendation.recommendedJourney().totalDuration()).isEqualTo("2h 20m");
+        assertThat(recommendation.comparedAlternativesCount()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void recommendsFewestChangesJourney() {
+        RouteRecommendationResponse recommendation = routeRecommendationService.recommend(
+                "Ploiesti",
+                "Constanta",
+                RecommendationPriority.FEWEST_CHANGES
+        );
+
+        assertThat(recommendation.selectedPriority()).isEqualTo(RecommendationPriority.FEWEST_CHANGES);
+        assertThat(recommendation.recommendedJourney().changeovers()).isGreaterThanOrEqualTo(1);
+        assertThat(recommendation.explanation()).contains("fewest train changes");
+    }
+
+    @Test
+    void recommendsEarliestArrivalJourney() {
+        RouteRecommendationResponse recommendation = routeRecommendationService.recommend(
+                "Bucharest",
+                "Constanta",
+                RecommendationPriority.EARLIEST_ARRIVAL
+        );
+
+        assertThat(recommendation.selectedPriority()).isEqualTo(RecommendationPriority.EARLIEST_ARRIVAL);
+        assertThat(recommendation.recommendedJourney().arrivalTime()).isEqualTo(LocalTime.of(12, 0));
+        assertThat(recommendation.explanation()).contains("arrives earliest");
+    }
+
+    @Test
+    void recommendsMostReliableJourneyAvoidingDelayedTrainsWhenPossible() {
+        delayService.markDelayed(5L, 45, "Signal issue");
+
+        RouteRecommendationResponse recommendation = routeRecommendationService.recommend(
+                "Bucharest",
+                "Constanta",
+                RecommendationPriority.MOST_RELIABLE
+        );
+
+        assertThat(recommendation.selectedPriority()).isEqualTo(RecommendationPriority.MOST_RELIABLE);
+        assertThat(recommendation.recommendedJourney().legs())
+                .extracting(leg -> leg.trainId())
+                .doesNotContain(5L);
+        assertThat(recommendation.explanation()).contains("0 delayed train(s)");
+    }
+
+    @Test
+    void recommendationPropagatesNoRouteFoundError() {
+        assertThatThrownBy(() -> routeRecommendationService.recommend(
+                "Constanta",
+                "Timisoara",
+                RecommendationPriority.FASTEST
+        ))
+                .isInstanceOf(NoRouteFoundException.class)
+                .hasMessageContaining("No route found");
     }
 }
